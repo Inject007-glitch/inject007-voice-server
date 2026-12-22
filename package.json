@@ -1,0 +1,1 @@
+{"description":"Inject007 remote control server - accounts, enable/disable","engines":{"node":">=18"},"main":"server.js","name":"inject007-remote-server","scripts":{"start":"node server.js"},"version":"1.0.0"}
