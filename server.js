@@ -187,11 +187,21 @@ const GIFTS = {
   car:{name:'سيارة',emoji:'🚗',cost:800}, lion:{name:'أسد',emoji:'🦁',cost:1000},
   yacht:{name:'يخت',emoji:'🛥️',cost:2000}, plane:{name:'طيارة خاصة',emoji:'✈️',cost:3000},
   castle:{name:'قصر',emoji:'🏰',cost:5000}, rocket:{name:'صاروخ',emoji:'🚀',cost:8000},
-  island:{name:'جزيرة',emoji:'🏝️',cost:10000}, galaxy:{name:'مجرة',emoji:'🌌',cost:20000}
+  island:{name:'جزيرة',emoji:'🏝️',cost:10000}, galaxy:{name:'مجرة',emoji:'🌌',cost:20000},
+  vipcrown:{name:'تاج VIP',emoji:'👑',cost:300,vip:true}, vipcar:{name:'عربية VIP ذهبية',emoji:'🏎️',cost:2500,vip:true},
+  vipdragon:{name:'تنين VIP',emoji:'🐉',cost:15000,vip:true}
 };
-function roomPublic(r){return {id:r.id,name:r.name,owner:r.owner,created:r.created,
+db.giftPrices=db.giftPrices||{};
+function giftsCatalog(){const o={};for(const [k,g] of Object.entries(GIFTS))o[k]=Object.assign({},g,{cost:db.giftPrices[k]!=null?db.giftPrices[k]:g.cost});return o;}
+function vipOf(u){if(!u||!u.vipLevel||(u.vipExpires&&Date.now()>u.vipExpires))return{level:0,expires:null};return{level:u.vipLevel,expires:u.vipExpires||null};}
+function levelOf(u){return 1+Math.floor(Math.sqrt(Math.max(0,u.points||0)/500));}
+function profileOf(u){const v=vipOf(u);return{avatar:u.avatar||'👤',bio:u.bio||'',level:levelOf(u),vipLevel:v.level,vipExpires:v.expires};}
+function notify(u,text){u.notifications=u.notifications||[];u.notifications.push({id:crypto.randomBytes(6).toString('hex'),text:String(text).slice(0,300),at:Date.now(),read:false});if(u.notifications.length>50)u.notifications=u.notifications.slice(-50);}
+function roomPublic(r){return {id:r.id,name:r.name,owner:r.owner,created:r.created,locked:!!r.locked,
   members:Object.keys(r.members||{}).length,persistent:true,
-  seats:(r.seats||[]).map(x=>({user:x.user||null,locked:!!x.locked,mic:!!x.mic}))};}
+  seats:(r.seats||[]).map(x=>{const u=x.user?db.users[x.user]:null;const v=u?vipOf(u):{level:0};
+    return{user:x.user||null,displayName:u?(u.displayName||u.username):null,avatar:u?(u.avatar||'👤'):null,
+    vipLevel:v.level,level:u?levelOf(u):0,locked:!!x.locked,mic:!!x.mic,muted:!!x.muted};})};}
 function newRoom(name,owner){const id=crypto.randomBytes(6).toString('hex');
   const r={id,name:String(name||'غرفة صوتية').slice(0,60),owner,created:Date.now(),
     members:{},persistent:true,seats:Array.from({length:13},()=>({user:null,locked:false,mic:false})),events:[],seq:0};
@@ -240,7 +250,7 @@ const server = http.createServer(async (req, res) => {
       db.sessions[token] = { username: u.username, created: Date.now(), deviceId: dc.id };
       u.lastLogin = Date.now(); u.device = String(b.device || '').slice(0, 120);
       save();
-      if(u.points==null)u.points=1000; if(u.diamonds==null)u.diamonds=100; return json(res, 200, Object.assign({ ok: true, token, username: u.username, displayName: u.displayName||u.username, email: u.email||'', phone: u.phone||'', points: u.points, diamonds: u.diamonds, expires: u.expires || null, message: 'أهلًا بيك' }, appInfo(u)));
+      if(u.points==null)u.points=1000; if(u.diamonds==null)u.diamonds=100; return json(res, 200, Object.assign({ ok: true, token, username: u.username, displayName: u.displayName||u.username, email: u.email||'', phone: u.phone||'', points: u.points, diamonds: u.diamonds, expires: u.expires || null, message: 'أهلًا بيك' }, profileOf(u), appInfo(u)));
     }
     if (url.pathname === '/api/check' && req.method === 'POST') {
       if (rateLimited(ip)) return json(res, 429, { ok: false, message: 'محاولات كتير' });
@@ -334,7 +344,18 @@ const server = http.createServer(async (req, res) => {
       if(!u) return json(res,401,{ok:false,message:'الجلسة انتهت، سجّل دخول تاني'});
       if(u.points==null)u.points=1000; if(u.diamonds==null)u.diamonds=100;
       if(url.pathname==='/api/voice/me'&&req.method==='GET')
-        return json(res,200,{ok:true,username:u.username,displayName:u.displayName||u.username,email:u.email||'',phone:u.phone||'',points:u.points,diamonds:u.diamonds,gifts:GIFTS});
+        return json(res,200,Object.assign({ok:true,username:u.username,displayName:u.displayName||u.username,email:u.email||'',phone:u.phone||'',points:u.points,diamonds:u.diamonds,gifts:giftsCatalog(),
+          notifications:(u.notifications||[]).filter(n=>!n.read).length},profileOf(u)));
+      if(url.pathname==='/api/voice/profile'&&req.method==='POST'){
+        const b=await readBody(req);
+        if(b.displayName)u.displayName=String(b.displayName).trim().slice(0,40);
+        if(b.avatar!=null)u.avatar=String(b.avatar).trim().slice(0,8)||'👤';
+        if(b.bio!=null)u.bio=String(b.bio).trim().slice(0,120);
+        save();return json(res,200,Object.assign({ok:true,message:'تم حفظ البروفايل',displayName:u.displayName},profileOf(u)));}
+      if(url.pathname==='/api/voice/notifications'&&req.method==='GET'){
+        const list=(u.notifications||[]).slice().reverse();
+        for(const n of (u.notifications||[]))n.read=true;save();
+        return json(res,200,{ok:true,notifications:list});}
       if(url.pathname==='/api/voice/rooms'&&req.method==='GET')
         return json(res,200,{ok:true,rooms:Object.values(db.rooms).sort((a,b)=>(a.created||0)-(b.created||0)).map(roomPublic)});
       if(url.pathname==='/api/voice/rooms'&&req.method==='POST'){
@@ -347,12 +368,15 @@ const server = http.createServer(async (req, res) => {
         const act=vm[2];
         if(act==='state'&&req.method==='GET'){
           const since=parseInt(url.searchParams.get('since')||'0',10)||0;
-          return json(res,200,{ok:true,room:roomPublic(r),points:u.points,diamonds:u.diamonds,seq:r.seq||0,
-            events:(r.events||[]).filter(e=>e.seq>since)});}
+          return json(res,200,Object.assign({ok:true,room:roomPublic(r),points:u.points,diamonds:u.diamonds,seq:r.seq||0},profileOf(u),{
+            events:(r.events||[]).filter(e=>e.seq>since)}));}
         const b=await readBody(req);
-        if(act==='join'){r.members[u.username]=Date.now();
-          roomEvent(r,'join',{user:u.username,text:u.username+' دخل الغرفة'});save();
-          return json(res,200,{ok:true,room:roomPublic(r),seq:r.seq,points:u.points,diamonds:u.diamonds});}
+        if(act==='join'){
+          if(r.locked&&r.owner!==u.username)return json(res,403,{ok:false,message:'الغرفة مقفولة من الإدارة'});
+          r.members[u.username]=Date.now();const v=vipOf(u);
+          roomEvent(r,'join',{user:u.username,vipLevel:v.level,avatar:u.avatar||'👤',
+            text:(v.level?'👑 VIP'+v.level+' ':'')+(u.displayName||u.username)+' دخل الغرفة'});save();
+          return json(res,200,Object.assign({ok:true,room:roomPublic(r),seq:r.seq,points:u.points,diamonds:u.diamonds},profileOf(u)));}
         if(act==='leave'){delete r.members[u.username];
           for(const st of r.seats) if(st.user===u.username){st.user=null;st.mic=false;}
           roomEvent(r,'leave',{user:u.username,text:u.username+' خرج'});save();
@@ -369,17 +393,24 @@ const server = http.createServer(async (req, res) => {
             for(const x of r.seats) if(x.user===u.username){x.user=null;x.mic=false;}
             st.user=u.username;
           } else if(b.action==='leave'){ if(st.user===u.username){st.user=null;st.mic=false;} }
+          else if(b.action==='kick'||b.action==='mute'||b.action==='unmute'){
+            if(r.owner!==u.username)return json(res,403,{ok:false,message:'صاحب الغرفة بس'});
+            if(b.action==='kick'&&st.user){delete r.members[st.user];
+              roomEvent(r,'kick',{user:st.user,text:st.user+' اتطرد من الغرفة'});st.user=null;st.mic=false;}
+            else{st.muted=b.action==='mute';if(st.muted)st.mic=false;}
+          }
           roomEvent(r,'seat',{user:u.username,seat:i});save();
           return json(res,200,{ok:true,room:roomPublic(r)});}
-        if(act==='mic'){for(const st of r.seats) if(st.user===u.username) st.mic=!!b.on;
+        if(act==='mic'){for(const st of r.seats) if(st.user===u.username){if(st.muted&&b.on)return json(res,403,{ok:false,message:'انت مكتوم من صاحب الغرفة'});st.mic=!!b.on;}
           roomEvent(r,'mic',{user:u.username,on:!!b.on});save();
           return json(res,200,{ok:true,room:roomPublic(r)});}
         if(act==='chat'){const text=String(b.text||'').trim().slice(0,300);
           if(!text) return json(res,400,{ok:false,message:'اكتب رسالة'});
-          const e=roomEvent(r,'chat',{user:u.username,text});save();
+          const e=roomEvent(r,'chat',{user:u.username,displayName:u.displayName||u.username,vipLevel:vipOf(u).level,level:levelOf(u),text});save();
           return json(res,200,{ok:true,event:e});}
-        if(act==='gift'){const g=GIFTS[b.gift];
+        if(act==='gift'){const g=giftsCatalog()[b.gift];
           if(!g) return json(res,400,{ok:false,message:'هدية مش موجودة'});
+          if(g.vip&&!vipOf(u).level)return json(res,403,{ok:false,message:'الهدية دي للـ VIP بس 👑'});
           if((u.diamonds||0)<g.cost) return json(res,403,{ok:false,message:'الماس 💎 مش كفاية، اشحن من الأدمن',diamonds:u.diamonds||0});
           u.diamonds-=g.cost; u.points=(u.points||0)+g.cost;
           const e=roomEvent(r,'gift',{user:u.username,gift:b.gift,emoji:g.emoji,
@@ -405,10 +436,40 @@ const server = http.createServer(async (req, res) => {
 
       // ---- admin voice control ----
       if (url.pathname === '/api/admin/voice/overview' && req.method === 'GET') {
+        const us=Object.values(db.users);
         return json(res,200,{ok:true,
-          users:Object.values(db.users).map(u=>Object.assign(publicUser(u),{points:u.points||0,diamonds:u.diamonds||0})),
-          rooms:Object.values(db.rooms||{}).map(roomPublic), settings:db.settings, gifts:GIFTS});
+          stats:{users:us.length,rooms:Object.keys(db.rooms||{}).length,
+            diamonds:us.reduce((a,u)=>a+(u.diamonds||0),0),points:us.reduce((a,u)=>a+(u.points||0),0),
+            vip:us.filter(u=>vipOf(u).level).length,
+            online:Object.values(db.rooms||{}).reduce((a,r)=>a+Object.keys(r.members||{}).length,0)},
+          users:us.map(u=>Object.assign(publicUser(u),{points:u.points||0,diamonds:u.diamonds||0},profileOf(u))),
+          rooms:Object.values(db.rooms||{}).map(roomPublic), settings:db.settings, gifts:giftsCatalog()});
       }
+      if(url.pathname==='/api/admin/voice/broadcast'&&req.method==='POST'){
+        const b=await readBody(req);const text=String(b.text||'').trim().slice(0,300);
+        if(!text)return json(res,400,{ok:false,message:'اكتب الإعلان'});
+        if(b.roomId&&db.rooms[b.roomId]){roomEvent(db.rooms[b.roomId],'announce',{user:'الإدارة',text:'📢 '+text});}
+        else{for(const u of Object.values(db.users))notify(u,'📢 '+text);
+          for(const r of Object.values(db.rooms||{}))roomEvent(r,'announce',{user:'الإدارة',text:'📢 '+text});}
+        save();return json(res,200,{ok:true,message:'تم إرسال الإعلان 📢'});}
+      if(url.pathname==='/api/admin/voice/vip'&&req.method==='POST'){
+        const b=await readBody(req);const u=findUserByIdentifier(b.identifier||b.username);
+        if(!u)return json(res,404,{ok:false,message:'الحساب مش موجود'});
+        const lvl=Math.max(0,Math.min(5,parseInt(b.level,10)||0));
+        const days=parseInt(b.days,10)||0;
+        u.vipLevel=lvl;u.vipExpires=lvl?(days>0?Date.now()+days*86400000:null):null;
+        notify(u,lvl?('👑 مبروك! بقيت VIP'+lvl+(days?' لمدة '+days+' يوم':'')):'تم إلغاء VIP من حسابك');
+        save();return json(res,200,{ok:true,username:u.username,vipLevel:lvl,vipExpires:u.vipExpires,
+          message:lvl?('👑 VIP'+lvl+' لـ '+(u.displayName||u.username)):'تم إلغاء VIP من '+u.username});}
+      if(url.pathname==='/api/admin/voice/gift-price'&&req.method==='POST'){
+        const b=await readBody(req);if(!GIFTS[b.gift])return json(res,404,{ok:false,message:'هدية مش موجودة'});
+        const cost=Math.max(0,parseInt(b.cost,10)||0);db.giftPrices[b.gift]=cost;save();
+        return json(res,200,{ok:true,message:'سعر '+GIFTS[b.gift].name+' بقى 💎'+cost,gifts:giftsCatalog()});}
+      const rl=url.pathname.match(/^\/api\/admin\/voice\/rooms\/([a-f0-9]+)\/lock$/);
+      if(rl&&req.method==='POST'){const b=await readBody(req);const r=(db.rooms||{})[rl[1]];
+        if(!r)return json(res,404,{ok:false,message:'الغرفة مش موجودة'});
+        r.locked=typeof b.locked==='boolean'?b.locked:!r.locked;save();
+        return json(res,200,{ok:true,locked:r.locked,message:r.locked?'🔒 اتقفلت غرفة '+r.name:'🔓 اتفتحت غرفة '+r.name});}
       const av=url.pathname.match(/^\/api\/admin\/voice\/(points|diamonds|rooms\/([a-f0-9]+)\/delete)$/);
       if(av&&req.method==='POST'){
         const b=await readBody(req);
@@ -416,7 +477,7 @@ const server = http.createServer(async (req, res) => {
           const u=findUserByIdentifier(b.identifier||b.username||b.email||b.phone);
           if(!u) return json(res,404,{ok:false,message:'الحساب مش موجود'});
           const amt=parseInt(b.amount,10)||0;
-          if(av[1]==='diamonds'){u.diamonds=Math.max(0,(u.diamonds||0)+amt);save();
+          if(av[1]==='diamonds'){u.diamonds=Math.max(0,(u.diamonds||0)+amt);if(amt>0)notify(u,'💎 اتشحن لك '+amt+' ماس، رصيدك '+u.diamonds);save();
             return json(res,200,{ok:true,diamonds:u.diamonds,username:u.username,
               message:'💎 ماس '+(u.displayName||u.username)+': '+u.diamonds});}
           u.points=Math.max(0,(u.points||0)+amt);save();
@@ -512,7 +573,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { ok: false, message: 'not found' });
       }
-      const m = url.pathname.match(/^\/api\/admin\/users\/([^/]+)(\/(toggle|password|unbind-device))?$/);
+      const m = url.pathname.match(/^\/api\/admin\/users\/([^/]+)(\/(toggle|password|unbind-device|expiry))?$/);
       if (m) {
         const name = decodeURIComponent(m[1]);
         const action = m[3] || '';
@@ -536,6 +597,12 @@ const server = http.createServer(async (req, res) => {
           killSessions(name); save();
           return json(res, 200, { ok: true, user: publicUser(db.users[name]),
             message: 'تم فك ربط جهاز ' + name + '، أول جهاز يدخل بعد كده هيرتبط بيه الحساب' });
+        }
+        if (req.method === 'POST' && action === 'expiry') {
+          const days=parseInt(b.days,10)||0;
+          db.users[name].expires=days>0?Date.now()+days*86400000:null;save();
+          return json(res,200,{ok:true,expires:db.users[name].expires,
+            message:days>0?('صلاحية '+name+' '+days+' يوم'):('صلاحية '+name+' بدون انتهاء')});
         }
         if (req.method === 'POST' && action === 'password') {
           if (!b.password) return json(res, 400, { ok: false, message: 'اكتب كلمة سر جديدة' });
