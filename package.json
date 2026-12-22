@@ -1,1 +1,1 @@
-{"description":"Inject007 remote control server - accounts, enable/disable","engines":{"node":">=18"},"main":"server.js","name":"inject007-remote-server","scripts":{"start":"node server.js"},"version":"1.0.0"}
+{"name":"inject007-voice-server","version":"3.0.0","description":"Inject007 Voice rooms server - accounts, persistent rooms, diamonds, gifts","main":"server.js","scripts":{"start":"node server.js"},"engines":{"node":">=18"}}

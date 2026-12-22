@@ -1,4 +1,4 @@
-// Inject007 Remote Control server — zero dependencies, Node >= 18
+// Inject007 Voice server (separate from container server) — zero dependencies, Node >= 18
 // Run: node server.js   (env: PORT, ADMIN_USER, ADMIN_PASS, DATA_FILE)
 const http = require('http');
 const fs = require('fs');
@@ -81,7 +81,21 @@ function isAdmin(req) {
 }
 
 
-function publicUser(u){return {username:u.username,enabled:!!u.enabled,expires:u.expires||null,created:u.created||null,lastLogin:u.lastLogin||null,device:u.device||'',boundDevice:u.boundDeviceId?{name:u.boundDeviceName||u.device||'',at:u.boundDeviceAt||null}:null};}
+function publicUser(u){return {username:u.username,displayName:u.displayName||u.username,email:u.email||'',phone:u.phone||'',enabled:!!u.enabled,expires:u.expires||null,created:u.created||null,lastLogin:u.lastLogin||null,device:u.device||'',boundDevice:u.boundDeviceId?{name:u.boundDeviceName||u.device||'',at:u.boundDeviceAt||null}:null};}
+function normEmail(v){return String(v||'').trim().toLowerCase();}
+function normPhone(v){let x=String(v||'').trim().replace(/[\s\-()]/g,'');if(x.startsWith('00'))x='+'+x.slice(2);return x;}
+function validEmail(v){return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);}
+function validPhone(v){return /^\+?\d{7,15}$/.test(v);}
+function findUserByIdentifier(id){
+  const raw=String(id||'').trim(); if(!raw)return null;
+  if(db.users[raw])return db.users[raw];
+  const em=normEmail(raw), ph=normPhone(raw);
+  for(const u of Object.values(db.users)){
+    if(u.email&&normEmail(u.email)===em)return u;
+    if(u.phone&&normPhone(u.phone)===ph)return u;
+  }
+  return null;
+}
 function deviceCheck(u,deviceId,deviceName){const id=String(deviceId||'').trim().slice(0,80);if(!id)return{ok:false,message:'حدّث التطبيق عشان الحساب يرتبط بجهاز واحد'};if(u.boundDeviceId&&u.boundDeviceId!==id)return{ok:false,message:'الحساب مرتبط بجهاز تاني'};if(!u.boundDeviceId){u.boundDeviceId=id;u.boundDeviceName=String(deviceName||'').slice(0,120);u.boundDeviceAt=Date.now();}return{ok:true,id};}
 function killSessions(name){for(const t of Object.keys(db.sessions)) if(db.sessions[t].username===name) delete db.sessions[t];}
 function isAdminApi(req){
@@ -161,18 +175,33 @@ ${msg ? `<p>${esc(msg)}</p>` : ''}
 
 // ---- voice rooms (Inject007 Voice) ----
 db.rooms = db.rooms || {};
-const GIFTS = { heart:{name:'قلب',emoji:'❤️',cost:10}, rose:{name:'وردة',emoji:'🌹',cost:50},
-  crown:{name:'تاج',emoji:'👑',cost:200}, car:{name:'سيارة',emoji:'🚗',cost:1000} };
+const GIFTS = {
+  heart:{name:'قلب',emoji:'❤️',cost:1}, kiss:{name:'بوسة',emoji:'💋',cost:2},
+  rose:{name:'وردة',emoji:'🌹',cost:5}, coffee:{name:'قهوة',emoji:'☕',cost:10},
+  chocolate:{name:'شوكولاتة',emoji:'🍫',cost:15}, balloon:{name:'بالونة',emoji:'🎈',cost:20},
+  bouquet:{name:'بوكيه ورد',emoji:'💐',cost:30}, cake:{name:'تورتة',emoji:'🎂',cost:40},
+  mic:{name:'مايك ذهبي',emoji:'🎤',cost:50}, guitar:{name:'جيتار',emoji:'🎸',cost:80},
+  ring:{name:'خاتم',emoji:'💍',cost:100}, crown:{name:'تاج',emoji:'👑',cost:150},
+  perfume:{name:'عطر',emoji:'🧴',cost:200}, watch:{name:'ساعة',emoji:'⌚',cost:300},
+  trophy:{name:'كأس',emoji:'🏆',cost:400}, diamond:{name:'ماسة',emoji:'💎',cost:500},
+  car:{name:'سيارة',emoji:'🚗',cost:800}, lion:{name:'أسد',emoji:'🦁',cost:1000},
+  yacht:{name:'يخت',emoji:'🛥️',cost:2000}, plane:{name:'طيارة خاصة',emoji:'✈️',cost:3000},
+  castle:{name:'قصر',emoji:'🏰',cost:5000}, rocket:{name:'صاروخ',emoji:'🚀',cost:8000},
+  island:{name:'جزيرة',emoji:'🏝️',cost:10000}, galaxy:{name:'مجرة',emoji:'🌌',cost:20000}
+};
 function roomPublic(r){return {id:r.id,name:r.name,owner:r.owner,created:r.created,
-  members:Object.keys(r.members||{}).length,
+  members:Object.keys(r.members||{}).length,persistent:true,
   seats:(r.seats||[]).map(x=>({user:x.user||null,locked:!!x.locked,mic:!!x.mic}))};}
 function newRoom(name,owner){const id=crypto.randomBytes(6).toString('hex');
   const r={id,name:String(name||'غرفة صوتية').slice(0,60),owner,created:Date.now(),
-    members:{},seats:Array.from({length:13},()=>({user:null,locked:false,mic:false})),events:[],seq:0};
+    members:{},persistent:true,seats:Array.from({length:13},()=>({user:null,locked:false,mic:false})),events:[],seq:0};
   db.rooms[id]=r;return r;}
 function roomEvent(r,type,data){r.seq=(r.seq||0)+1;const e=Object.assign({seq:r.seq,type,at:Date.now()},data||{});
   r.events.push(e);if(r.events.length>200)r.events=r.events.slice(-200);return e;}
-if(!Object.keys(db.rooms).length){newRoom('غرفة Inject⁰⁰⁷ العامة','admin');save();}
+for(const r of Object.values(db.rooms)){r.persistent=true;r.members=r.members||{};r.events=r.events||[];
+  if(!Array.isArray(r.seats)||r.seats.length!==13)r.seats=Array.from({length:13},(_,i)=>(r.seats&&r.seats[i])||{user:null,locked:false,mic:false});}
+if(!Object.keys(db.rooms).length){newRoom('غرفة Inject⁰⁰⁷ العامة','admin');}
+save();
 const voiceSockets=new Map(); // socket -> {username,roomId}
 function wsSend(sock,opcode,payload){try{
   const len=payload.length;let head;
@@ -200,9 +229,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/login' && req.method === 'POST') {
       if (rateLimited(ip)) return json(res, 429, { ok: false, message: 'محاولات كتير، استنى دقيقة' });
       const b = await readBody(req);
-      const u = db.users[String(b.username || '').trim()];
+      const u = findUserByIdentifier(b.identifier || b.username || b.email || b.phone);
       if (!u || !checkPass(b.password || '', u.passHash))
-        return json(res, 401, { ok: false, message: 'اسم المستخدم أو كلمة السر غلط' });
+        return json(res, 401, { ok: false, message: 'الجيميل/الرقم أو كلمة السر غلط' });
       const st = userStatus(u);
       if (!st.ok) return json(res, 403, st);
       const dc = deviceCheck(u, b.deviceId, b.device);
@@ -211,7 +240,7 @@ const server = http.createServer(async (req, res) => {
       db.sessions[token] = { username: u.username, created: Date.now(), deviceId: dc.id };
       u.lastLogin = Date.now(); u.device = String(b.device || '').slice(0, 120);
       save();
-      return json(res, 200, Object.assign({ ok: true, token, username: u.username, expires: u.expires || null, message: 'أهلًا بيك' }, appInfo(u)));
+      if(u.points==null)u.points=1000; if(u.diamonds==null)u.diamonds=100; return json(res, 200, Object.assign({ ok: true, token, username: u.username, displayName: u.displayName||u.username, email: u.email||'', phone: u.phone||'', points: u.points, diamonds: u.diamonds, expires: u.expires || null, message: 'أهلًا بيك' }, appInfo(u)));
     }
     if (url.pathname === '/api/check' && req.method === 'POST') {
       if (rateLimited(ip)) return json(res, 429, { ok: false, message: 'محاولات كتير' });
@@ -269,22 +298,45 @@ const server = http.createServer(async (req, res) => {
     // ---- voice rooms API ----
     if (url.pathname === '/api/voice/register' && req.method === 'POST') {
       if (rateLimited(ip)) return json(res,429,{ok:false,message:'محاولات كتير، استنى دقيقة'});
-      const b=await readBody(req); const name=String(b.username||'').trim().slice(0,30);
-      if(name.length<3||String(b.password||'').length<4)
-        return json(res,400,{ok:false,message:'اسم المستخدم 3 حروف على الأقل وكلمة السر 4 على الأقل'});
-      if(db.users[name]) return json(res,409,{ok:false,message:'الحساب موجود، سجّل دخول'});
-      db.users[name]={username:name,passHash:hashPass(b.password),enabled:true,expires:null,
-        created:Date.now(),lastLogin:null,device:'',files:[],points:1000,voice:true};
-      save(); return json(res,200,{ok:true,message:'تم إنشاء الحساب، سجّل دخول'});
+      const b=await readBody(req);
+      const email=normEmail(b.email), phone=normPhone(b.phone);
+      const displayName=String(b.displayName||b.name||'').trim().slice(0,40);
+      let name=String(b.username||'').trim().slice(0,30);
+      if(String(b.password||'').length<4)
+        return json(res,400,{ok:false,message:'كلمة السر 4 على الأقل'});
+      if(!email&&!phone&&!name)
+        return json(res,400,{ok:false,message:'اكتب الجيميل أو رقم الموبايل'});
+      if(email&&!validEmail(email))
+        return json(res,400,{ok:false,message:'اكتب جيميل صحيح'});
+      if(phone&&!validPhone(phone))
+        return json(res,400,{ok:false,message:'اكتب رقم موبايل صحيح'});
+      if(email&&findUserByIdentifier(email))
+        return json(res,409,{ok:false,message:'الجيميل ده مسجل، سجّل دخول'});
+      if(phone&&findUserByIdentifier(phone))
+        return json(res,409,{ok:false,message:'الرقم ده مسجل، سجّل دخول'});
+      if(name&&db.users[name])
+        return json(res,409,{ok:false,message:'الحساب موجود، سجّل دخول'});
+      if(!name){
+        let base=email?email.split('@')[0].replace(/[^a-zA-Z0-9_.-]/g,''):phone.replace(/\D/g,'');
+        if(base.length<3)base='user'+base;
+        name=base.slice(0,24); let n=1;
+        while(db.users[name]){n++;name=base.slice(0,20)+n;}
+      } else if(name.length<3)
+        return json(res,400,{ok:false,message:'اسم المستخدم 3 حروف على الأقل'});
+      db.users[name]={username:name,displayName:displayName||name,email:email||'',phone:phone||'',
+        passHash:hashPass(b.password),enabled:true,expires:null,
+        created:Date.now(),lastLogin:null,device:'',files:[],points:1000,diamonds:100,voice:true};
+      save(); return json(res,200,{ok:true,username:name,displayName:displayName||name,
+        message:'تم إنشاء الحساب، سجّل دخول بالجيميل أو الرقم'});
     }
     if (url.pathname.startsWith('/api/voice/')) {
       const u=authUser(req);
       if(!u) return json(res,401,{ok:false,message:'الجلسة انتهت، سجّل دخول تاني'});
-      if(u.points==null)u.points=1000;
+      if(u.points==null)u.points=1000; if(u.diamonds==null)u.diamonds=100;
       if(url.pathname==='/api/voice/me'&&req.method==='GET')
-        return json(res,200,{ok:true,username:u.username,points:u.points,gifts:GIFTS});
+        return json(res,200,{ok:true,username:u.username,displayName:u.displayName||u.username,email:u.email||'',phone:u.phone||'',points:u.points,diamonds:u.diamonds,gifts:GIFTS});
       if(url.pathname==='/api/voice/rooms'&&req.method==='GET')
-        return json(res,200,{ok:true,rooms:Object.values(db.rooms).map(roomPublic)});
+        return json(res,200,{ok:true,rooms:Object.values(db.rooms).sort((a,b)=>(a.created||0)-(b.created||0)).map(roomPublic)});
       if(url.pathname==='/api/voice/rooms'&&req.method==='POST'){
         const b=await readBody(req); const r=newRoom(b.name,u.username);
         roomEvent(r,'system',{text:'تم إنشاء الغرفة'}); save();
@@ -295,12 +347,12 @@ const server = http.createServer(async (req, res) => {
         const act=vm[2];
         if(act==='state'&&req.method==='GET'){
           const since=parseInt(url.searchParams.get('since')||'0',10)||0;
-          return json(res,200,{ok:true,room:roomPublic(r),points:u.points,seq:r.seq||0,
+          return json(res,200,{ok:true,room:roomPublic(r),points:u.points,diamonds:u.diamonds,seq:r.seq||0,
             events:(r.events||[]).filter(e=>e.seq>since)});}
         const b=await readBody(req);
         if(act==='join'){r.members[u.username]=Date.now();
           roomEvent(r,'join',{user:u.username,text:u.username+' دخل الغرفة'});save();
-          return json(res,200,{ok:true,room:roomPublic(r),seq:r.seq,points:u.points});}
+          return json(res,200,{ok:true,room:roomPublic(r),seq:r.seq,points:u.points,diamonds:u.diamonds});}
         if(act==='leave'){delete r.members[u.username];
           for(const st of r.seats) if(st.user===u.username){st.user=null;st.mic=false;}
           roomEvent(r,'leave',{user:u.username,text:u.username+' خرج'});save();
@@ -328,11 +380,11 @@ const server = http.createServer(async (req, res) => {
           return json(res,200,{ok:true,event:e});}
         if(act==='gift'){const g=GIFTS[b.gift];
           if(!g) return json(res,400,{ok:false,message:'هدية مش موجودة'});
-          if(u.points<g.cost) return json(res,403,{ok:false,message:'نقاطك مش كفاية'});
-          u.points-=g.cost;
+          if((u.diamonds||0)<g.cost) return json(res,403,{ok:false,message:'الماس 💎 مش كفاية، اشحن من الأدمن',diamonds:u.diamonds||0});
+          u.diamonds-=g.cost; u.points=(u.points||0)+g.cost;
           const e=roomEvent(r,'gift',{user:u.username,gift:b.gift,emoji:g.emoji,
-            giftName:g.name,to:String(b.to||'الغرفة').slice(0,30)});save();
-          return json(res,200,{ok:true,event:e,points:u.points});}
+            giftName:g.name,cost:g.cost,to:String(b.to||'الغرفة').slice(0,30)});save();
+          return json(res,200,{ok:true,event:e,points:u.points,diamonds:u.diamonds});}
       }
       return json(res,404,{ok:false,message:'not found'});
     }
@@ -354,15 +406,20 @@ const server = http.createServer(async (req, res) => {
       // ---- admin voice control ----
       if (url.pathname === '/api/admin/voice/overview' && req.method === 'GET') {
         return json(res,200,{ok:true,
-          users:Object.values(db.users).map(u=>Object.assign(publicUser(u),{points:u.points||0})),
+          users:Object.values(db.users).map(u=>Object.assign(publicUser(u),{points:u.points||0,diamonds:u.diamonds||0})),
           rooms:Object.values(db.rooms||{}).map(roomPublic), settings:db.settings, gifts:GIFTS});
       }
-      const av=url.pathname.match(/^\/api\/admin\/voice\/(points|rooms\/([a-f0-9]+)\/delete)$/);
+      const av=url.pathname.match(/^\/api\/admin\/voice\/(points|diamonds|rooms\/([a-f0-9]+)\/delete)$/);
       if(av&&req.method==='POST'){
         const b=await readBody(req);
-        if(av[1]==='points'){const u=db.users[String(b.username||'')];
+        if(av[1]==='points'||av[1]==='diamonds'){
+          const u=findUserByIdentifier(b.identifier||b.username||b.email||b.phone);
           if(!u) return json(res,404,{ok:false,message:'الحساب مش موجود'});
-          u.points=Math.max(0,(u.points||0)+(parseInt(b.amount,10)||0));save();
+          const amt=parseInt(b.amount,10)||0;
+          if(av[1]==='diamonds'){u.diamonds=Math.max(0,(u.diamonds||0)+amt);save();
+            return json(res,200,{ok:true,diamonds:u.diamonds,username:u.username,
+              message:'💎 ماس '+(u.displayName||u.username)+': '+u.diamonds});}
+          u.points=Math.max(0,(u.points||0)+amt);save();
           return json(res,200,{ok:true,points:u.points,message:'نقاط '+u.username+': '+u.points});}
         const r=(db.rooms||{})[av[2]];
         if(!r) return json(res,404,{ok:false,message:'الغرفة مش موجودة'});
